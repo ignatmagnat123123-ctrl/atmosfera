@@ -4,14 +4,16 @@
 @media(max-width:900px){article{display:block}aside{margin:16px 0}header{height:64px}button{padding:9px;font-size:13px}strong{font-size:17px}strong i{display:none}}
 canvas{max-height:76vh;object-fit:contain}header section{flex-wrap:wrap}#info{color:#b0bec3;font-size:13px;margin:6px 0}#pick{color:#ffd293}
 @media(max-width:720px){header{height:auto;flex-wrap:wrap;padding:12px 0}header section{gap:5px}header button{padding:9px 7px}footer{flex-wrap:wrap}}
-</style>
+[hidden]{display:none!important}#modes{display:flex;gap:4px}#modes button{flex:1;padding:9px 5px}#auto{font-size:12px;padding:4px 8px}#drawing p{color:#acb6b9;line-height:1.55}#drawing label{margin-top:22px}#sunrow{margin:16px 0 7px}aside{padding:16px}hr{margin:14px 0}</style>
 <main><header><strong><i></i>Атмосфера</strong><section><input hidden type="file" id="file" accept="image/jpeg,image/png,image/webp,image/avif"><button id="pick">＋ Своё фото</button><button hidden id="home">Дом</button><button id="reset">Сбросить</button><button id="save">↓ Скачать PNG</button></section></header>
 <article><div><div id="info" role="status"></div><canvas id="view" width="1600" height="900"></canvas><footer><span id="status">Загрузка…</span><section><button id="compare">Оригинал</button><button id="full" title="На весь экран">⛶</button></section></footer></div>
-<aside><label for="time">Время суток <output id="hour"></output></label><input id="time" type="range" min="0" max="1435" step="5" value="1110"><footer><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></footer>
-<hr><label>Сезон</label><div class="grid" id="season"></div>
+<aside><div id="modes"><button aria-pressed="true">Фото</button><button>Ч/б эскиз</button><button>Цветной</button></div><hr>
+<div id="drawing" hidden><label for="ink">Нажим карандаша <output id="pressure"></output></label><input id="ink" type="range" min="15" max="120" value="74">
+<div id="colors"><label for="paint">Насыщенность <output id="pigment"></output></label><input id="paint" type="range" max="120" value="84"><p>Цвет по исходнику с ослабленными тенями.</p></div><p>Эскиз строится по исходному фото без эффектов погоды и времени суток.</p></div><div id="photo"><label for="time">Время суток <output id="hour"></output></label><input id="time" type="range" min="0" max="1435" step="5" value="1110"><footer><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></footer>
+<section id="sunrow"><strong style="font-size:14px;letter-spacing:0">Солнце</strong><output id="bearing"></output><button id="auto">Авто</button></section><input type="range" aria-label="Направление солнца" id="sun" min="-80" max="80"><footer><span>Слева</span><span>Справа</span></footer><hr><label>Сезон</label><div class="grid" id="season"></div>
 <hr><label>Погода</label><div class="grid" id="weather"></div>
 <label id="powerLabel" for="power">Интенсивность <output id="amount"></output></label><input id="power" type="range" value="75">
-<hr><label for="light">Свет в доме <output id="lamp"></output></label><input type="range" id="light" value="85"></aside></article></main>
+<hr><label for="light">Свет в доме <output id="lamp"></output></label><input type="range" id="light" value="85"></div></aside></article></main>
 <script>
 const $=id=>document.getElementById(id),img=new Image(),view=$('view'),ctx=view.getContext('2d'),pi=Math.PI
 let s=1,w=0,original=false,base,frame
@@ -166,18 +168,128 @@ function groundMap(src){
  return map
 }
 let cachedGround
+let mode=0,manual=false
+const modes=['Фото','Ч/б','Цветной']
+function draft(c,src){
+ const {width:W,height:H,data:q}=src,d=c.createImageData(W,H),p=d.data,N=W*H
+ const color=mode===2,ink=$('ink').value/100,paint=$('paint').value/100
+ const tone=new Uint8ClampedArray(N),fine=new Uint8ClampedArray(N),broad=new Uint8ClampedArray(N),tmp=new Uint8ClampedArray(N)
+ // Two separable box passes, with replicated borders.
+ function blur(input,out,radius){
+ const k=2*radius+1
+ for(let y=0;y<H;y++){
+ let row=y*W,sum=0
+ for(let j=-radius;j<=radius;j++)sum+=input[row+Math.max(0,Math.min(W-1,j))]
+ for(let x=0;x<W;x++){
+ tmp[row+x]=sum/k
+ sum+=input[row+Math.min(W-1,x+radius+1)]-input[row+Math.max(0,x-radius)]
+ }}
+ for(let x=0;x<W;x++){
+ let sum=0
+ for(let j=-radius;j<=radius;j++)sum+=tmp[x+W*Math.max(0,Math.min(H-1,j))]
+ for(let y=0;y<H;y++){
+ out[y*W+x]=sum/k
+ sum+=tmp[x+W*Math.min(H-1,y+radius+1)]-tmp[x+W*Math.max(0,y-radius)]
+ }}
+ }
+ const scale=Math.max(W,H)/1600
+ for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
+ let j=i*4,r=q[j],g=q[j+1],b=q[j+2],v=.28*r+.59*g+.13*b
+ if(color){
+ let Y=y*2394/H
+ let flat=mask?clamp(1-Math.abs(mask[4*(Math.floor(y*view.height/H)*view.width+Math.floor(x*view.width/W))+2]-100)/45):Y>1976?1:Y>1781&&Y<1910?.95:0
+ let line=clamp((b-135)/37)*clamp((r-107)/32)
+ if(!mask){
+ let X=x*4256/W
+ if(Y>1090&&Y<1426&&(X>1362&&X<1552||X>2098&&X<2290||Y>1114&&(X>2327&&X<2411||X>2782&&X<2890)))v=v*.48+86
+ if(Y>1470&&Y<1781&&g>b+17&&g>r-5)v=122+.42*(v-112)
+ }
+ v=mix(v,mask?127+v*.12+line*46:Y>1976?126+line*100:198,flat)
+ }
+ tone[i]=v
+ }
+ blur(tone,fine,Math.max(1,Math.round(scale*.68)))
+ blur(fine,broad,Math.max(3,Math.round(scale*4)))
+ seed=614
+ for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
+ let j=i*4,v=tone[i],f=fine[i],m=broad[i],grain=rand()-.5
+ let edge=Math.max(0,(m-f)*1.32+(f-v)*.58-2)
+ let density=clamp((211-m)/174)
+ let hatch=clamp(Math.sin((x+y*1.47)/Math.max(1,scale)+.45*Math.sin(x*.044)+grain)*2-1)
+ let graphite=(1-Math.exp(-edge/51))*220*(1+grain*.36)
+ let shade=color?0:density*(19+32*hatch+grain*21)
+ let line=(graphite+shade)*ink*1.45
+ let paper=252+grain*7-line
+ if(color){
+ let r=q[j],g=q[j+1],b=q[j+2],l=.28*r+.59*g+.13*b
+ let chroma=clamp((Math.max(r,g,b)-Math.min(r,g,b)-14)/42)
+ let gain=paint*chroma*Math.min(2.1,173/(l+15))
+ if(!mask){
+ let Y=y*2394/H,X=x*4256/W
+ if(Y>1781)gain=0
+ if(Y>1090&&Y<1426&&(X>1362&&X<1552||X>2098&&X<2290||Y>1114&&(X>2327&&X<2411||X>2782&&X<2890))){r=157;g=148;b=115;l=147;chroma=.65;gain=.69*paint}
+ if(Y>1470&&Y<1781&&g>b+17&&g>r-5){r=116;g=137;b=60;l=125;gain=paint*.86;chroma=.8}
+ }
+ let wash=paint*(18+clamp((235-m)/216)*39+chroma*19+grain*12+hatch*8)
+ p[j]=paper-wash+(r-l)*gain
+ p[j+1]=paper-wash+(g-l)*gain
+ p[j+2]=paper-wash+(b-l)*gain
+ }else p[j]=p[j+1]=p[j+2]=paper
+ p[j+3]=q[j+3]
+ }
+ c.putImageData(d,0,0)
+}
+function changeMode(value){
+ mode=value
+ $('photo').hidden=!!mode;$('drawing').hidden=!mode;$('colors').hidden=mode!==2
+ Array.from($('modes').children).forEach((el,i)=>el.setAttribute('aria-pressed',mode===i))
+ update()
+}
+Array.from($('modes').children).forEach((el,i)=>el.onclick=()=>changeMode(i))
+function facade(x,y,dir,alt){
+ // Eaves, porch posts, projecting central bay and recessed window reveals.
+ if(x<759||x>3490||y<977||y>1547)return 0
+ let center=x>=1327&&x<=2326,left=x<1327
+ let top=center?979:left?1054:1086
+ if(y<top)return 0
+ let depth=center?93:left?158:117
+ let height=depth*alt*(1+.18*Math.abs(dir))
+ let edge=dir>0?x-(center?1327:left?759:2326):(center?2326:left?1327:3490)-x
+ let shade=clamp((height-(y-top)+6)/12)*clamp((edge+85-Math.abs(dir)*depth)/18)
+ if(!center){
+ let dist=left?1327-x:x-2326
+ let reach=(left?-dir:dir)*215
+ shade=Math.max(shade,clamp((reach-dist+5)/10)*clamp((y-978-dist*alt/Math.max(.05,Math.abs(dir)))/10))
+ }
+ let post=left?566:3610
+ if(!center)shade=Math.max(shade,clamp((34-Math.abs(x-post-dir*303))/9)*clamp((y-top-190*alt)/14))
+ for(let a of windows){
+ if(x<a[0]||x>a[1]||y<a[2]||y>a[3])continue
+ let dist=dir>0?x-a[0]:a[1]-x
+ shade=Math.max(shade,clamp((18*Math.abs(dir)-dist)/4),clamp((a[2]+16*alt-y)/4))
+ }
+ if(center){
+ let setback=dir>0?x-1360:2293-x
+ let reveal=clamp((setback+3)/6)*clamp((80*Math.abs(dir)-setback)/7)
+ shade=Math.max(shade,reveal*clamp((y-978-alt*setback/Math.max(.05,Math.abs(dir)))/6))
+ }
+ return shade*clamp((1547-y)/69)
+}
+
+
 function render(c,src){
+ if(mode)return draft(c,src)
  const width=c.canvas.width,height=c.canvas.height,d=c.createImageData(width,height),p=d.data,q=src.data
  const t=$('time').value/60,k=$('power').value/100,cloud=[0,.86,.92,.78,.85,1][w]*k,rain=w===2||w===5?k:0
  const daylight=clamp((Math.cos((t-12.5)*pi/12)+.32)*1.95),night=1-daylight
- const sunset=Math.exp(-((Math.abs(t-12.5)-6.1)**2)/2.8)*(1-cloud),sunX=t<12?720:3450
+ const sunset=Math.exp(-((Math.abs(t-12.5)-6.1)**2)/2.8)*(1-cloud),dir=-Math.sin(+$("sun").value*pi/180),sunX=2128-1490*dir,alt=.18+1.23*clamp(Math.cos((t-12.5)*pi/12))
  const lights=$('light').value/100*clamp(.015+night*.9+sunset*.39+cloud*.16)
  const snow=s===3?.99:w===4?k*.46:0,fog=w===3?k:.11*cloud
  const exposure=(1-.29*cloud-(w===5?.26*k:0))*(1-.17*sunset)
  const diffuse=clamp(cloud*1.35+night*.88+sunset*.34)
  const windowGain=[.32,.42,1,.84,.16,.12,.58,.52]
  const custom=!!mask,map=custom?null:src===base?(cachedGround??=groundMap(src)):groundMap(src),start=Math.floor(height*1440/2394)
- const shift=740*Math.sin((13-t)*pi/15),strength=daylight*(1-cloud)**3*(1-fog)*(1-.42*sunset)
+ const shift=740*dir,strength=daylight*(1-cloud)**3*(1-fog)*(1-.42*sunset)
  for(let j=0;j<width;j++){
  let x=j*4256/width,top=3000,win=windows.findIndex(a=>x>=a[0]&&x<=a[1])
  for(let l=1;l<ridge.length;l++){let [a,b]=ridge[l-1],[e,f]=ridge[l];if(x>=a&&x<=e)top=mix(b,f,(x-a)/(e-a))}
@@ -194,6 +306,26 @@ function render(c,src){
  pave=clamp(1-Math.abs(mask[index+2]-100)/45)
  roof=false;side=false
  if(pave&&L<165){let lift=clamp(cloud+night)*pave*clamp(L/60)*(165-L)*.37;r+=lift;g+=lift*.9;b+=lift*.72}
+ }
+ if(!custom&&y>978&&y<1547&&x>759&&x<3490){
+ let shadow=facade(x,y,dir,alt)
+ let siding=(x>1362&&x<1552||x>2098&&x<2290||x>2327&&x<2411||x>2782&&x<2890)&&y<1426&&y>(x<2326?984:1114)
+ let fix=siding?clamp((161-L)/112)*clamp((L-17)/36):0
+ let gain=1-shadow*strength*.49
+ r=(r+fix*83)*gain;g=(g+fix*76)*(gain+.034*shadow*strength);b=(b+fix*47)*(gain+.11*shadow*strength)
+ L=.28*r+.6*g+.12*b
+ }
+ if(custom&&strength&&mask[4*(Math.floor(h*view.height/height)*view.width+Math.floor(j*view.width/width))+2]>=150){
+ let px=Math.floor(j*view.width/width),py=Math.floor(h*view.height/height),occ=0
+ for(let step=1;step<=6;step++){
+ let sx=px-Math.round(dir*step*view.width*.009),sy=py-Math.round(alt*step*view.height*.009)
+ if(sx<0||sx>=view.width||sy<0)break
+ let k=(sy*view.width+sx)*4
+ let dark=clamp((70-base.data[k+1])/49)
+ occ=Math.max(occ,dark*(1-step/8)*clamp((mask[k+2]-127)/28))
+ }
+ let shading=occ*strength*.31*clamp((L-48)/94)
+ r*=1-shading;g*=1-shading*.91;b*=1-shading*.72
  }
  if(!custom&&y>=1441){
  let road=y>=1976,walk=y>=1781&&y<1910,lawn=(y>1705||x<310||x>3880)&&y<1781&&green>.3
@@ -323,14 +455,20 @@ function update(){
  $('power').disabled=!w;$('powerLabel').style.opacity=w?1:.45
  $('amount').value=w?$('power').value+'%':'—';$('lamp').value=$('light').value+'%'
  let m=+$('time').value
+ if(!manual)$('sun').value=Math.round(80* Math.sin((m/60-12.5)*pi/15))
+ $('bearing').value=Math.abs($('sun').value)+'° '+(+$('sun').value<0?'слева':+$('sun').value>0?'справа':'')
+ $('auto').setAttribute('aria-pressed',!manual)
+ $('pressure').value=$('ink').value+'%';$('pigment').value=$('paint').value+'%'
  $('hour').value=[Math.floor(m/60),m%60].map(n=>String(n).padStart(2,'0')).join(':')
  $('compare').setAttribute('aria-pressed',false)
  if(!base)return
- $('status').textContent=seasons[s]+'   /   '+weather[w]+'   /   '+$('hour').value
+ $('status').textContent=mode?(mode===1?'Карандашный эскиз':'Цветной эскиз'):seasons[s]+'   /   '+weather[w]+'   /   '+$('hour').value
  cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>render(ctx,base))
 }
 document.querySelectorAll('input[type=range]').forEach(el=>el.oninput=update)
-$('reset').onclick=()=>{s=1;w=0;$('time').value=780;$('power').value=75;$('light').value=85;update()}
+$('sun').oninput=()=>{manual=true;update()}
+$('auto').onclick=()=>{manual=false;update()}
+$('reset').onclick=()=>{$('ink').value=74;$('paint').value=84;if(mode)return update();manual=false;s=1;w=0;$('time').value=780;$('power').value=75;$('light').value=85;update()}
 $('compare').onclick=()=>{if(original)return update();if(!base)return;cancelAnimationFrame(frame);original=true;ctx.putImageData(base,0,0);$('status').textContent='Оригинал';$('compare').setAttribute('aria-pressed',true)}
 $('full').onclick=()=>view.requestFullscreen()
 $('save').onclick=async function(){
