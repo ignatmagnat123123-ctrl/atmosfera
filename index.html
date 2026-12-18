@@ -9,7 +9,8 @@ canvas{max-height:76vh;object-fit:contain}header section{flex-wrap:wrap}#info{co
 <article><div><div id="info" role="status"></div><canvas id="view" width="1600" height="900"></canvas><footer><span id="status">Загрузка…</span><section><button id="compare">Оригинал</button><button id="full" title="На весь экран">⛶</button></section></footer></div>
 <aside><div id="modes"><button aria-pressed="true">Фото</button><button>Ч/б эскиз</button><button>Цветной</button></div><hr>
 <div id="drawing" hidden><label for="ink">Нажим карандаша <output id="pressure"></output></label><input id="ink" type="range" min="15" max="120" value="74">
-<div id="colors"><label for="paint">Насыщенность <output id="pigment"></output></label><input id="paint" type="range" max="120" value="84"><p>Цвет по исходнику с ослабленными тенями.</p></div><p>Эскиз строится по исходному фото без эффектов погоды и времени суток.</p></div><div id="photo"><label for="time">Время суток <output id="hour"></output></label><input id="time" type="range" min="0" max="1435" step="5" value="1110"><footer><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></footer>
+<div id="colors"><label for="paint">Насыщенность <output id="pigment"></output></label><input id="paint" type="range" max="120" value="84"><hr><label for="draftSun">Солнце<input style="width:19px;height:19px" type="checkbox" id="draftSun"></label>
+<div id="direction" hidden><label for="angle">Направление <output id="deg"></output></label><input id="angle" type="range" min="-80" max="80" value="-45"><footer><span>Слева</span><span>Справа</span></footer></div></div><p>Эскиз строится по исходному фото с ослабленными тенями. Погода и время суток на него не влияют.</p></div><div id="photo"><label for="time">Время суток <output id="hour"></output></label><input id="time" type="range" min="0" max="1435" step="5" value="1110"><footer><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></footer>
 <section id="sunrow"><strong style="font-size:14px;letter-spacing:0">Солнце</strong><output id="bearing"></output><button id="auto">Авто</button></section><input type="range" aria-label="Направление солнца" id="sun" min="-80" max="80"><footer><span>Слева</span><span>Справа</span></footer><hr><label>Сезон</label><div class="grid" id="season"></div>
 <hr><label>Погода</label><div class="grid" id="weather"></div>
 <label id="powerLabel" for="power">Интенсивность <output id="amount"></output></label><input id="power" type="range" value="75">
@@ -192,13 +193,20 @@ function draft(c,src){
  sum+=tmp[x+W*Math.min(H-1,y+radius+1)]-tmp[x+W*Math.max(0,y-radius)]
  }}
  }
+ const sun=color&&$('draftSun').checked,dir=-Math.sin(+$('angle').value*pi/180)
+ const vw=view.width,vh=view.height,ground=sun&&!mask?(cachedGround??=groundMap(base)):null
  const scale=Math.max(W,H)/1600
  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
  let j=i*4,r=q[j],g=q[j+1],b=q[j+2],v=.28*r+.59*g+.13*b
- if(color){
+ {
  let Y=y*2394/H
  let flat=mask?clamp(1-Math.abs(mask[4*(Math.floor(y*view.height/H)*view.width+Math.floor(x*view.width/W))+2]-100)/45):Y>1976?1:Y>1781&&Y<1910?.95:0
  let line=clamp((b-135)/37)*clamp((r-107)/32)
+ if(!mask&&Y>1976){
+ let t=(Y-1976)/418,X=x*4256/W
+ let distance=Math.min(Math.abs(X-1122+566*t),Math.abs(X-2428-111*t),Math.abs(X-3710-826*t))
+ line*=clamp((54+40*t-distance)/10)
+ }
  if(!mask){
  let X=x*4256/W
  if(Y>1090&&Y<1426&&(X>1362&&X<1552||X>2098&&X<2290||Y>1114&&(X>2327&&X<2411||X>2782&&X<2890)))v=v*.48+86
@@ -214,10 +222,10 @@ function draft(c,src){
  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
  let j=i*4,v=tone[i],f=fine[i],m=broad[i],grain=rand()-.5
  let edge=Math.max(0,(m-f)*1.32+(f-v)*.58-2)
- let density=clamp((211-m)/174)
+
  let hatch=clamp(Math.sin((x+y*1.47)/Math.max(1,scale)+.45*Math.sin(x*.044)+grain)*2-1)
  let graphite=(1-Math.exp(-edge/51))*220*(1+grain*.36)
- let shade=color?0:density*(19+32*hatch+grain*21)
+ let shade=color?0:clamp(edge/25)*(5+14*hatch+grain*9)
  let line=(graphite+shade)*ink*1.45
  let paper=252+grain*7-line
  if(color){
@@ -234,6 +242,36 @@ function draft(c,src){
  p[j]=paper-wash+(r-l)*gain
  p[j+1]=paper-wash+(g-l)*gain
  p[j+2]=paper-wash+(b-l)*gain
+ if(sun){
+ let X=x*4256/W,Y=y*2394/H,px=Math.floor(x*vw/W),py=Math.floor(y*vh/H)
+ let shadow=0,sky=0
+ if(!mask){
+ if(Y>978&&Y<1547)shadow=facade(X,Y,dir,.85)
+ if(Y>1781&&(Y<1910||Y>1976)){
+ let sx=Math.round(px-dir*vw*.16*(.42+.58*(Y-1440)/954))
+ if(sx<0)sx=-sx
+ if(sx>=vw)sx=2*vw-2-sx
+ shadow=ground[(py-Math.floor(vh*1440/2394))*vw+sx]
+ }
+ sky=clamp((b-r)/55)*clamp((1090-Y)/160)
+ }else{
+ let id=(py*vw+px)*4
+ sky=mask[id]/255
+ let surface=mask[id+2]
+ for(let step=1;step<=8;step++){
+ let sx=px-Math.round(dir*step*vw*.012),sy=py-Math.round(step*vh*.009)
+ if(sx<0||sx>=vw||sy<0)break
+ let k=(sy*vw+sx)*4,block=mask[k+2]>145||mask[k+1]>75
+ let cast=surface>65&&surface<130&&block?1:clamp((base.data[id+1]-base.data[k+1]-32)/92)*.72
+ shadow=Math.max(shadow,cast*(1-step/10))
+ }
+ }
+ let warmth=clamp(.65+dir*(.5-x/W))*(1-shadow)
+ let dark=shadow*(1-sky)*(50+9*hatch+grain*8)
+ p[j]+=warmth*22-dark
+ p[j+1]+=warmth*7-dark*.81
+ p[j+2]-=warmth*17+dark*.48
+ }
  }else p[j]=p[j+1]=p[j+2]=paper
  p[j+3]=q[j+3]
  }
@@ -449,7 +487,11 @@ function render(c,src){
  else{c.arc(x,y,1+z*3.6,0,2*pi);c.fill()}}
  c.restore()
 }
+$('draftSun').onchange=update
 function update(){
+ $('direction').hidden=!$('draftSun').checked
+ const angle=+$('angle').value
+ $('deg').value=angle===0?'Спереди':Math.abs(angle)+'° '+(angle<0?'слева':'справа')
  original=false
  for(let [id,v] of [['season',s],['weather',w]])Array.from($(id).children).forEach((el,i)=>el.setAttribute('aria-pressed',i===v))
  $('power').disabled=!w;$('powerLabel').style.opacity=w?1:.45
@@ -468,7 +510,7 @@ function update(){
 document.querySelectorAll('input[type=range]').forEach(el=>el.oninput=update)
 $('sun').oninput=()=>{manual=true;update()}
 $('auto').onclick=()=>{manual=false;update()}
-$('reset').onclick=()=>{$('ink').value=74;$('paint').value=84;if(mode)return update();manual=false;s=1;w=0;$('time').value=780;$('power').value=75;$('light').value=85;update()}
+$('reset').onclick=()=>{$('ink').value=74;$('paint').value=84;if(mode===2){$('draftSun').checked=false;$('angle').value=-45}if(mode)return update();manual=false;s=1;w=0;$('time').value=780;$('power').value=75;$('light').value=85;update()}
 $('compare').onclick=()=>{if(original)return update();if(!base)return;cancelAnimationFrame(frame);original=true;ctx.putImageData(base,0,0);$('status').textContent='Оригинал';$('compare').setAttribute('aria-pressed',true)}
 $('full').onclick=()=>view.requestFullscreen()
 $('save').onclick=async function(){
